@@ -1,0 +1,70 @@
+name: HK Advance Booking Tracker (All Days)
+
+on:
+  schedule:
+    # Runs every 2 hours across all Hong Kong advance booking dates
+    - cron: '15 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      date:
+        description: 'Optional single date (YYYY-MM-DD). Leave empty for all available dates.'
+        required: false
+        default: ''
+      days:
+        description: 'Optional number of days from today HKT (0 = auto-discover all open dates)'
+        required: false
+        default: '0'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hk-advance-all-days
+  cancel-in-progress: false
+
+jobs:
+  update-advance-booking:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: |
+          if grep -qvE '^\s*(#|$)' requirements.txt; then
+            python -m pip install --upgrade pip
+            pip install -r requirements.txt
+          else
+            echo "Using Python 3.11 standard library (no extra pip packages required)."
+          fi
+
+      - name: Fetch live advance booking for all available dates
+        env:
+          INPUT_DATE: ${{ github.event.inputs.date }}
+          INPUT_DAYS: ${{ github.event.inputs.days }}
+        run: |
+          ARGS="--mode advance"
+          if [ -n "$INPUT_DATE" ]; then
+            ARGS="$ARGS --date $INPUT_DATE"
+          elif [ -n "$INPUT_DAYS" ] && [ "$INPUT_DAYS" != "0" ]; then
+            ARGS="$ARGS --days $INPUT_DAYS"
+          fi
+          python main.py $ARGS
+
+      - name: Commit and push updated advance booking JSONs
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/advance/
+          if git diff --cached --quiet; then
+            echo "No changes in advance booking data."
+            exit 0
+          fi
+          git commit -m "data(advance): update HK advance booking $(TZ=Asia/Hong_Kong date +'%d%m%Y %H:%M HKT')"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push
