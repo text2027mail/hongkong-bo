@@ -1,0 +1,52 @@
+name: HK Today Box Office Tracker
+
+on:
+  schedule:
+    # Runs every 30 minutes during Hong Kong cinema hours (09:00–01:30 HKT / 01:00–17:30 UTC)
+    - cron: '*/30 1-17 * * *'
+    - cron: '0 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hk-boxoffice-today
+  cancel-in-progress: false
+
+jobs:
+  update-boxoffice:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python dependencies
+        run: |
+          if grep -qvE '^\s*(#|$)' requirements.txt; then
+            python -m pip install --upgrade pip
+            pip install -r requirements.txt
+          else
+            echo "Using Python 3.11 standard library (no extra pip packages required)."
+          fi
+
+      - name: Fetch live Hong Kong box office
+        run: python main.py --mode boxoffice
+
+      - name: Commit and push updated box office JSON
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/boxoffice/
+          if git diff --cached --quiet; then
+            echo "No changes in today's box office data."
+            exit 0
+          fi
+          git commit -m "data(boxoffice): update HK box office $(TZ=Asia/Hong_Kong date +'%d%m%Y %H:%M HKT')"
+          git pull --rebase --autostash origin "${GITHUB_REF_NAME}"
+          git push
